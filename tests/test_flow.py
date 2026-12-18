@@ -101,6 +101,16 @@ class FlowCliTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def fill_goal(self, project=None):
+        card = (project or self.project) / ".matt-core" / "00-project-card.md"
+        text = card.read_text(encoding="utf-8")
+        text = (
+            text.replace("- 目标：", "- 目标：把模糊需求收成可验收的交付")
+            .replace("- 问题：", "- 问题：AI 常把工具当目标，范围会漂移")
+            .replace("- 已确认 · 日期：", "- 已确认 · 日期：2026-12-19")
+        )
+        card.write_text(text, encoding="utf-8")
+
     def assert_card_marker_invalid(self):
         status = self.run_cli("status", self.project)
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
@@ -139,6 +149,7 @@ class FlowCliTests(unittest.TestCase):
     def test_light_flow_requires_only_four_stages(self):
         self.init_project(tier="light")
         self.record_confirmation()
+        self.fill_goal()
         for filename in ("00-project-card.md", "05-spec.md", "06-tickets.md", "07-acceptance.md"):
             self.complete(filename)
         checked = self.run_cli("check", self.project)
@@ -156,6 +167,7 @@ class FlowCliTests(unittest.TestCase):
         self.init_project()
         self.record_confirmation()
         self.write_references()
+        self.fill_goal()
         for filename in STAGE_FILES:
             self.complete(filename)
         checked = self.run_cli("check", self.project)
@@ -245,6 +257,7 @@ class FlowCliTests(unittest.TestCase):
     def test_strict_turns_optional_warnings_into_failure(self):
         self.init_project(tier="light")
         self.record_confirmation()
+        self.fill_goal()
         for filename in ("00-project-card.md", "05-spec.md", "06-tickets.md", "07-acceptance.md"):
             self.complete(filename)
         normal = self.run_cli("check", self.project)
@@ -274,7 +287,38 @@ class FlowCliTests(unittest.TestCase):
     def test_version(self):
         result = self.run_cli("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("matt-core-flow 2.1.0", result.stdout)
+        self.assertIn("matt-core-flow 2.2.0", result.stdout)
+
+    def test_goal_restatement_blocks_completing_project_card(self):
+        self.init_project()
+        self.record_confirmation()
+        self.complete("00-project-card.md")
+        checked = self.run_cli("check", self.project)
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("目标复述", checked.stdout)
+
+    def test_goal_restatement_without_confirmation_date_fails(self):
+        self.init_project()
+        self.record_confirmation()
+        self.fill_goal()
+        card = self.project / ".matt-core" / "00-project-card.md"
+        card.write_text(
+            card.read_text(encoding="utf-8").replace(
+                "- 已确认 · 日期：2026-12-19", "- 已确认 · 日期：",
+            ),
+            encoding="utf-8",
+        )
+        self.complete("00-project-card.md")
+        checked = self.run_cli("check", self.project)
+        self.assertIn("缺少确认日期", checked.stdout)
+
+    def test_goal_restatement_filled_clears_gate(self):
+        self.init_project()
+        self.record_confirmation()
+        self.fill_goal()
+        self.complete("00-project-card.md")
+        checked = self.run_cli("check", self.project)
+        self.assertNotIn("目标复述", checked.stdout)
 
     def test_next_points_to_3r_after_adr(self):
         self.init_project()

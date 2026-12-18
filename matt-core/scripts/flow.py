@@ -29,6 +29,10 @@ SCHEMA = 3
 CONFIRMED_NAME = "00-confirmed.md"
 CONFIRMED_STATUSES = ("已确认", "待确认")
 DECISION_TAG_RE = re.compile(r"^[-*]\s*\[(已确认|待确认)\]\s*(.+)$")
+GOAL_HEADING_RE = re.compile(r"^##\s*目标复述", re.M)
+SECTION_HEADING_RE = re.compile(r"^##\s", re.M)
+GOAL_LABEL_RE = re.compile(r"^\s*[-*]?\s*(?:目标|问题|已确认[^：:]*)[：:]\s*")
+GOAL_DATE_RE = re.compile(r"20\d{2}-\d{2}-\d{2}")
 
 # id, label, filename, required in full, required in light, goal, next action
 STAGES = [
@@ -324,6 +328,41 @@ def candidate_count(text):
         if len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]:
             count += 1
     return count
+
+
+def goal_restatement_issues(text):
+    """Gate 0 -> 1: the project card must carry a confirmed goal restatement."""
+    issues = []
+    match = GOAL_HEADING_RE.search(text)
+    if not match:
+        return [
+            "00-project-card.md 缺少「## 目标复述」段：先用 2–4 句复述用户目标与真正的问题，"
+            "用户确认后再进 01 拷问"
+        ]
+    rest = text[match.end():]
+    following = SECTION_HEADING_RE.search(rest)
+    section = rest[:following.start()] if following else rest
+    body = []
+    for line in section.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(">"):
+            continue
+        stripped = GOAL_LABEL_RE.sub("", stripped).strip()
+        if stripped:
+            body.append(stripped)
+    if len("".join(body)) < 20:
+        issues.append(
+            "00-project-card.md 的「目标复述」不足 20 字：写清用户目标与真正的问题"
+        )
+    if "已确认" not in section:
+        issues.append(
+            "00-project-card.md 的「目标复述」未标「已确认」：先让用户确认，再进 01 拷问"
+        )
+    if not GOAL_DATE_RE.search(section):
+        issues.append(
+            "00-project-card.md 的「目标复述」缺少确认日期（YYYY-MM-DD）"
+        )
+    return issues
 
 
 def decision_bullets(text):
@@ -628,7 +667,9 @@ def do_check(args):
             )
         elif status != "done":
             (errors if req else warnings).append(f"{stage[2]} 仍是 pending")
-        if stage[0] == 5:
+        if stage[0] == 0 and status == "done" and schema_of(state) >= SCHEMA:
+            errors.extend(goal_restatement_issues(text))
+        elif stage[0] == 5:
             if not any(key in text for key in ("Out of Scope", "不做", "范围外")):
                 errors.append("05-spec.md 缺少 Out of Scope / 不做")
             if not any(key in text for key in ("Acceptance Criteria", "验收标准")):
@@ -680,7 +721,7 @@ def do_check(args):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="flow.py", description="Matt Core 十阶段项目流程（含 3R 参考门）")
-    parser.add_argument("--version", action="version", version="matt-core-flow 2.1.0")
+    parser.add_argument("--version", action="version", version="matt-core-flow 2.2.0")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     init = sub.add_parser("init", help="初始化 .matt-core/，拒绝覆盖")
