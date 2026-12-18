@@ -14,6 +14,7 @@ STAGE_FILES = [
     "01-grilling.md",
     "02-glossary.md",
     "03-adr.md",
+    "03r-references.md",
     "04-prototype.md",
     "05-spec.md",
     "06-tickets.md",
@@ -48,18 +49,39 @@ class FlowCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return target
 
-    def complete(self, stage_id, project=None):
+    def complete(self, filename, project=None):
         target = project or self.project
-        path = target / ".matt-core" / STAGE_FILES[stage_id]
+        path = target / ".matt-core" / filename
         original = path.read_text(encoding="utf-8")
         updated = original.replace("<!-- flow-status: pending -->", "<!-- flow-status: complete -->", 1)
         self.assertNotEqual(original, updated, f"missing pending marker in {path}")
         path.write_text(updated, encoding="utf-8")
 
+    def write_references(self, count=5, project=None, complete=False):
+        target = project or self.project
+        path = target / ".matt-core" / "03r-references.md"
+        rows = "\n".join(
+            f"| {index} | repo-{index}/demo | G | 1k | 2026-12-01 | MIT | 高 | 取 |"
+            for index in range(1, count + 1)
+        )
+        marker = "complete" if complete else "pending"
+        path.write_text(
+            "# 参考与基准 · 示例项目\n"
+            f"<!-- flow-status: {marker} -->\n\n"
+            "## 2. 候选（≥5）\n"
+            "| # | 仓库/作品 | 路 | 星数 | 最近更新 | 许可 | 相关度 | 取/舍 |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"{rows}\n\n"
+            "## 3. 选定与借用点\n- repo-1 → 借方法；落到 05-spec.md（MIT）\n\n"
+            "## 4. 达标线与停止条件\n- 参照物：demo\n\n"
+            "## 6. 许可与排除\n- 采用许可：MIT\n",
+            encoding="utf-8",
+        )
+
     def assert_card_marker_invalid(self):
         status = self.run_cli("status", self.project)
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
-        self.assertIn("进度 0/9", status.stdout)
+        self.assertIn("进度 0/10", status.stdout)
         self.assertIn("状态异常", status.stdout)
         next_result = self.run_cli("next", self.project)
         self.assertIn("第 0 段", next_result.stdout)
@@ -85,7 +107,7 @@ class FlowCliTests(unittest.TestCase):
 
         status = self.run_cli("status", self.project)
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
-        self.assertIn("进度 0/9", status.stdout)
+        self.assertIn("进度 0/10", status.stdout)
         next_result = self.run_cli("next", self.project)
         self.assertEqual(next_result.returncode, 0)
         self.assertIn("第 0 段", next_result.stdout)
@@ -93,8 +115,8 @@ class FlowCliTests(unittest.TestCase):
 
     def test_light_flow_requires_only_four_stages(self):
         self.init_project(tier="light")
-        for stage_id in (0, 5, 6, 7):
-            self.complete(stage_id)
+        for filename in ("00-project-card.md", "05-spec.md", "06-tickets.md", "07-acceptance.md"):
+            self.complete(filename)
         checked = self.run_cli("check", self.project)
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertIn("确定性问题：0 个", checked.stdout)
@@ -108,8 +130,9 @@ class FlowCliTests(unittest.TestCase):
 
     def test_full_completion_passes_check(self):
         self.init_project()
-        for stage_id in range(9):
-            self.complete(stage_id)
+        self.write_references()
+        for filename in STAGE_FILES:
+            self.complete(filename)
         checked = self.run_cli("check", self.project)
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertNotIn("提示：", checked.stdout)
@@ -162,7 +185,7 @@ class FlowCliTests(unittest.TestCase):
 
     def test_duplicate_complete_markers_fail(self):
         self.init_project()
-        self.complete(0)
+        self.complete("00-project-card.md")
         card = self.project / ".matt-core" / "00-project-card.md"
         card.write_text(
             card.read_text(encoding="utf-8") + "\n<!-- flow-status: complete -->\n",
@@ -196,8 +219,8 @@ class FlowCliTests(unittest.TestCase):
 
     def test_strict_turns_optional_warnings_into_failure(self):
         self.init_project(tier="light")
-        for stage_id in (0, 5, 6, 7):
-            self.complete(stage_id)
+        for filename in ("00-project-card.md", "05-spec.md", "06-tickets.md", "07-acceptance.md"):
+            self.complete(filename)
         normal = self.run_cli("check", self.project)
         strict = self.run_cli("check", self.project, "--strict")
         self.assertEqual(normal.returncode, 0, normal.stdout + normal.stderr)
@@ -225,7 +248,50 @@ class FlowCliTests(unittest.TestCase):
     def test_version(self):
         result = self.run_cli("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("matt-core-flow 1.0.0", result.stdout)
+        self.assertIn("matt-core-flow 2.0.0", result.stdout)
+
+    def test_next_points_to_3r_after_adr(self):
+        self.init_project()
+        for filename in ("00-project-card.md", "01-grilling.md", "02-glossary.md", "03-adr.md"):
+            self.complete(filename)
+        next_result = self.run_cli("next", self.project)
+        self.assertIn("第 3R 段", next_result.stdout)
+        self.assertIn("03r-references.md", next_result.stdout)
+
+    def test_3r_requires_five_named_candidates(self):
+        self.init_project()
+        self.write_references(count=4, complete=True)
+        checked = self.run_cli("check", self.project)
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("候选不足 5", checked.stdout)
+
+    def test_3r_requires_done_line(self):
+        self.init_project()
+        self.write_references(complete=True)
+        path = self.project / ".matt-core" / "03r-references.md"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("## 4. 达标线与停止条件", "## 4. 其他"),
+            encoding="utf-8",
+        )
+        checked = self.run_cli("check", self.project)
+        self.assertIn("达标线", checked.stdout)
+
+    def test_schema1_project_keeps_nine_stage_behavior(self):
+        self.init_project()
+        self.write_references()
+        for filename in STAGE_FILES:
+            self.complete(filename)
+        state_path = self.project / ".matt-core" / "state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["schema"] = 1
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        (self.project / ".matt-core" / "03r-references.md").unlink()
+
+        checked = self.run_cli("check", self.project)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        status = self.run_cli("status", self.project)
+        self.assertIn("必修阶段全部完成（9/9）", status.stdout)
+        self.assertNotIn("03r-references.md", status.stdout)
 
 
 class SkillFormatTests(unittest.TestCase):
@@ -248,7 +314,7 @@ class SkillFormatTests(unittest.TestCase):
                     continue
                 self.assertTrue((markdown.parent / target).exists(), f"broken link: {markdown}: {target}")
 
-    def test_template_set_matches_nine_stages(self):
+    def test_template_set_matches_ten_stages(self):
         template_dir = SKILL_DIR / "assets" / "templates"
         for filename in STAGE_FILES:
             self.assertTrue((template_dir / filename).is_file(), filename)

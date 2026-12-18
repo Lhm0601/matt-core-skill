@@ -14,4 +14,4 @@ The original `mattpocock/skills` repository is MIT licensed and carries the noti
 
 Matt Core Skill is maintained by Lhm0601. It is **not an official Matt Pocock project and is not endorsed by Matt Pocock**. It does not redistribute his videos, screenshots, OCR transcripts, home-repository documents or project data.
 
-The nine-stage files, six project-type mappings, command-line implementation and templates in this repository form a separately structured, tool-independent workflow. Any quoted names or links remain the property of their respective owners.
+The ten-stage (nine + 3R) files, six project-type mappings, command-line implementation and templates in this repository form a separately structured, tool-independent workflow. Any quoted names or links remain the property of their respective owners.

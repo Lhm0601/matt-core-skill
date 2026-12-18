@@ -7,11 +7,13 @@
 ## 核心结构
 
 - **一个主入口**：`matt-core/SKILL.md` 负责适用判断、档位选择与阶段路由。
-- **九阶段门禁**：项目卡 → 拷问 → 术语表 → ADR → 原型 → Spec → 工单 → 实现验收 → 复盘。
+- **十阶段门禁**：项目卡 → 拷问 → 术语表 → ADR → **3R 参考与基准** → 原型 → Spec → 工单 → 实现验收 → 复盘。
+- **3R 参考门**：动手前先查 GitHub 最佳实践（候选 ≥5、借用点、许可、达标线），并支持“只查参考、不建项目”的轻路径。
 - **两种档位**：`light` 只要求 00/05/06/07；`full` 要求全部阶段。
 - **项目文件自包含**：所有阶段状态保存在项目的 `.matt-core/`，不依赖某个 AI 的记忆。
 - **确定性工具**：`flow.py` 提供 `init / status / next / check`，只使用 Python 标准库。
 - **证据驱动**：结构检查不冒充真实验收，完整档复盘必须提出改系统的动作。
+- **旧项目兼容**：`schema: 1` 的项目不要求 3R，`status / next / check` 行为不变。
 
 ## 仓库结构
 
@@ -22,6 +24,7 @@ matt-core-skill/
 │   ├── references/
 │   │   ├── workflow.md
 │   │   ├── stage-playbook.md
+│   │   ├── reference-gate.md
 │   │   └── acceptance.md
 │   ├── assets/templates/
 │   └── scripts/flow.py
@@ -33,15 +36,29 @@ matt-core-skill/
 
 ## 安装
 
+### 一条命令（推荐）
+
+```bash
+git clone https://github.com/Lhm0601/matt-core-skill.git
+cd matt-core-skill
+
+./install.sh --global        # ~/.dsh/skills、~/.codex/skills、~/.claude/skills（存在才装）
+./install.sh --project .     # 装到当前项目的 .agents/skills/
+./install.sh --target DIR    # 装到指定技能目录
+```
+
+安装器会自检版本；重复执行时先把旧目录备份成 `matt-core.bak-<时间戳>`。
+
 ### DeepSeek Harness / 支持 `.agents/skills` 的宿主
 
 将 `matt-core/` 整个目录复制到项目的 `.agents/skills/`：
 
 ```bash
-git clone https://github.com/Lhm0601/matt-core-skill.git
 mkdir -p .agents/skills
 cp -R matt-core-skill/matt-core .agents/skills/
 ```
+
+装到用户级（所有项目可用）：`cp -R matt-core-skill/matt-core ~/.dsh/skills/`。
 
 DeepSeek Harness 也支持项目级 `.dsh/skills/` 和用户级 `~/.agents/skills/`；本仓库采用共享的 `.agents/skills` 布局。重新打开会话或让宿主刷新 Skill 目录后，对 AI 说：
 
@@ -50,6 +67,8 @@ DeepSeek Harness 也支持项目级 `.dsh/skills/` 和用户级 `~/.agents/skill
 ```
 
 宿主支持斜杠调用时，也可使用 `/matt-core`。
+
+只想在动手前查参考、不建项目时，直接说“过 3R / 查参考”，AI 会按 `references/reference-gate.md` 在项目目录写 `参考卡.md`。
 
 ## 手动使用 CLI
 
@@ -93,6 +112,7 @@ python3 .agents/skills/matt-core/scripts/flow.py check .
 ├── 01-grilling.md
 ├── 02-glossary.md
 ├── 03-adr.md
+├── 03r-references.md
 ├── 04-prototype.md
 ├── 05-spec.md
 ├── 06-tickets.md
@@ -102,6 +122,8 @@ python3 .agents/skills/matt-core/scripts/flow.py check .
 ```
 
 本版不会自动读取旧版 `_流程/` 与中文阶段文件。已有项目应先备份并明确迁移，不要让两套目录同时承担状态真相。
+
+`schema: 1` 的旧项目不需要 3R，也不会被自动改造；需要补做时手工复制 `03r-references.md` 模板并把哨兵改为 pending。
 
 ## 测试
 

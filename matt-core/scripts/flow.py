@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Matt Core nine-stage project workflow CLI (standard library only)."""
+"""Matt Core ten-stage project workflow CLI (standard library only).
+
+Stages 0-8 keep their original numbering; 3R (reference gate) sits between
+ADR and prototype and only applies to projects created with schema >= 2, so
+existing nine-stage projects keep working unchanged.
+"""
 
 import argparse
 import json
@@ -35,6 +40,9 @@ STAGES = [
     (3, "ADR", "03-adr.md", True, False,
      "记录真实取舍、可逆性与决定理由",
      "只把有真实取舍、难逆转或令人意外的决定写成 ADR。"),
+    ("3R", "参考与基准", "03r-references.md", True, False,
+     "先找参考、定达标线，再开始做原型",
+     "按分类表检索：候选≥5，选定 1–3 写借用点，记许可与达标线；查无对口写替代依据。"),
     (4, "原型", "04-prototype.md", True, False,
      "用低成本候选换取用户反馈并明确选择",
      "制作至少两个有真实差异的候选，记录用户评价；未选择前不做正式版。"),
@@ -90,6 +98,37 @@ FALLBACK_TEMPLATES = {
 - Decision:
 - Trade-off:
 - Impact:
+""",
+    "03r-references.md": """# 参考与基准 · {{PROJECT_NAME}}
+<!-- flow-status: pending -->
+
+## 1. 归类与检索
+
+## 2. 候选（≥5）
+| # | 仓库/作品 | 路 | 星数 | 最近更新 | 许可 | 相关度 |
+|---|---|---|---|---|---|---|
+| 1 |  |  |  |  |  |  |
+| 2 |  |  |  |  |  |  |
+| 3 |  |  |  |  |  |  |
+| 4 |  |  |  |  |  |  |
+| 5 |  |  |  |  |  |  |
+
+## 3. 选定与借用点（1–3）
+
+## 4. 达标线与停止条件
+- 参照物：
+- 算够的标准：
+- 预算上限：
+
+## 5. 能力边界
+- 已知做不好：
+- 绕法：
+
+## 6. 许可与排除
+
+## 7. 验收点
+- [ ] 借用点 → 文件/版本
+- [ ] 许可已记、红线已查
 """,
     "04-prototype.md": """# Prototype Evaluation · {{PROJECT_NAME}}
 <!-- flow-status: pending -->
@@ -243,8 +282,32 @@ def stage_state(project, filename):
     return ("done" if status == "complete" else "todo"), path
 
 
-def required(stage, tier):
+def stage_enabled(stage, state):
+    """3R applies to schema>=2 projects; schema 1 keeps the nine-stage behavior."""
+    if stage[0] == "3R":
+        try:
+            return int(state.get("schema", 1)) >= 2
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def required(stage, tier, state):
+    if not stage_enabled(stage, state):
+        return False
     return stage[3] if tier == "full" else stage[4]
+
+
+def candidate_count(text):
+    """Count numbered candidate rows whose name cell is filled."""
+    count = 0
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]:
+            count += 1
+    return count
 
 
 def state_error(state):
@@ -260,7 +323,9 @@ def state_error(state):
 def next_stage(project, state):
     tier = state["tier"]
     for stage in STAGES:
-        if required(stage, tier) and stage_state(project, stage[2])[0] != "done":
+        if not stage_enabled(stage, state):
+            continue
+        if required(stage, tier, state) and stage_state(project, stage[2])[0] != "done":
             return stage
     return None
 
@@ -305,7 +370,7 @@ def do_init(args):
         write_atomic(flow_dir(project) / filename, rendered)
 
     save_state(project, {
-        "schema": 1,
+        "schema": 2,
         "name": args.name.strip(),
         "type": args.type,
         "tier": args.tier,
@@ -332,7 +397,9 @@ def do_status(args):
     done = 0
     total = 0
     for stage in STAGES:
-        req = required(stage, tier)
+        if not stage_enabled(stage, state):
+            continue
+        req = required(stage, tier, state)
         status, _ = stage_state(project, stage[2])
         if req:
             total += 1
@@ -388,7 +455,9 @@ def do_check(args):
         errors.append("state.json 的 name 为空")
 
     for stage in STAGES:
-        req = required(stage, tier)
+        if not stage_enabled(stage, state):
+            continue
+        req = required(stage, tier, state)
         status, path = stage_state(project, stage[2])
         if status == "missing":
             (errors if req else warnings).append(f"{stage[2]} 缺失")
@@ -422,6 +491,15 @@ def do_check(args):
             errors.append("07-acceptance.md 缺少 Evidence / 证据")
         elif stage[0] == 8 and not any(key in text for key in ("System Changes", "改系统")):
             errors.append("08-retro.md 缺少 System Changes / 改系统")
+        elif stage[0] == "3R" and status == "done":
+            count = candidate_count(text)
+            if count < 5:
+                errors.append(f"03r-references.md 候选不足 5 个（当前 {count} 个）")
+            missing = [key for key in ("选定", "借用点", "许可") if key not in text]
+            if not any(key in text for key in ("达标线", "停止条件")):
+                missing.append("达标线/停止条件")
+            if missing:
+                errors.append("03r-references.md 缺少：" + "、".join(missing))
 
     print(f"项目：{state.get('name', '')} ｜ 档位：{tier}")
     if errors:
@@ -441,8 +519,9 @@ def do_check(args):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="flow.py", description="Matt Core 九阶段项目流程")
-    parser.add_argument("--version", action="version", version="matt-core-flow 1.0.0")
+    parser = argparse.ArgumentParser(
+        prog="flow.py", description="Matt Core 十阶段项目流程（含 3R 参考门）")
+    parser.add_argument("--version", action="version", version="matt-core-flow 2.0.0")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     init = sub.add_parser("init", help="初始化 .matt-core/，拒绝覆盖")
