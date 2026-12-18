@@ -7,18 +7,19 @@
 ## 核心结构
 
 - **一个主入口**：`matt-core/SKILL.md` 负责适用判断、档位选择与阶段路由。
+- **开工先复述**：动工前用自己的话复述「用户目标 / 真正的问题 / 由此判断的范围」，用户确认后才进入流程；确认结果记入 `00-confirmed.md` 第 1 条。
 - **十阶段门禁**：项目卡 → 拷问 → 术语表 → ADR → **3R 参考与基准** → 原型 → Spec → 工单 → 实现验收 → 复盘。
 - **3R 参考门**：动手前先查 GitHub 最佳实践（候选 ≥5、借用点、许可、达标线），并支持“只查参考、不建项目”的轻路径。
 - **两种档位**：`light` 只要求 00/05/06/07；`full` 要求全部阶段。
 - **项目文件自包含**：所有阶段状态保存在项目的 `.matt-core/`，不依赖某个 AI 的记忆。
 - **确定性工具**：`flow.py` 提供 `init / status / next / check`，只使用 Python 标准库。
 - **证据驱动**：结构检查不冒充真实验收，完整档复盘必须提出改系统的动作。
-- **旧项目兼容**：`schema: 1` 的项目不要求 3R，`status / next / check` 行为不变。
+- **旧项目兼容**：`schema: 1` 不要求 3R；`schema < 3` 不检查确认台账；新项目写入 `schema: 3`。
 
 ## 仓库结构
 
 ```text
-matt-core-skill/
+04_代码/matt-core-skill/
 ├── matt-core/
 │   ├── SKILL.md
 │   ├── references/
@@ -55,10 +56,10 @@ cd matt-core-skill
 
 ```bash
 mkdir -p .agents/skills
-cp -R matt-core-skill/matt-core .agents/skills/
+cp -R 04_代码/matt-core-skill/matt-core .agents/skills/
 ```
 
-装到用户级（所有项目可用）：`cp -R matt-core-skill/matt-core ~/.dsh/skills/`。
+装到用户级（所有项目可用）：`cp -R 04_代码/matt-core-skill/matt-core ~/.dsh/skills/`。
 
 DeepSeek Harness 也支持项目级 `.dsh/skills/` 和用户级 `~/.agents/skills/`；本仓库采用共享的 `.agents/skills` 布局。重新打开会话或让宿主刷新 Skill 目录后，对 AI 说：
 
@@ -108,6 +109,7 @@ python3 .agents/skills/matt-core/scripts/flow.py check .
 
 ```text
 .matt-core/
+├── 00-confirmed.md
 ├── 00-project-card.md
 ├── 01-grilling.md
 ├── 02-glossary.md
@@ -123,7 +125,7 @@ python3 .agents/skills/matt-core/scripts/flow.py check .
 
 本版不会自动读取旧版 `_流程/` 与中文阶段文件。已有项目应先备份并明确迁移，不要让两套目录同时承担状态真相。
 
-`schema: 1` 的旧项目不需要 3R，也不会被自动改造；需要补做时手工复制 `03r-references.md` 模板并把哨兵改为 pending。
+`schema: 1` 的旧项目不需要 3R，也不会被自动改造；需要补做时手工复制对应模板并把哨兵改为 pending。`00-confirmed.md` 是确认台账：每个影响范围/形态/验收的决定记「用户原话 + 日期 + 状态」，项目卡「关键决定」用 `[已确认]` / `[待确认]` 标注；Spec 完成时不得残留 `[待确认]`。
 
 ## 测试
 

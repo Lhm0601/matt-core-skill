@@ -25,12 +25,16 @@ STATUS_LINE_RE = re.compile(
 PLACEHOLDER_RE = re.compile(r"\{\{[^}]*\}\}")
 TYPES = ("video", "poster", "doc", "app", "ops", "mixed")
 TIERS = ("full", "light")
+SCHEMA = 3
+CONFIRMED_NAME = "00-confirmed.md"
+CONFIRMED_STATUSES = ("已确认", "待确认")
+DECISION_TAG_RE = re.compile(r"^[-*]\s*\[(已确认|待确认)\]\s*(.+)$")
 
 # id, label, filename, required in full, required in light, goal, next action
 STAGES = [
     (0, "项目卡", "00-project-card.md", True, True,
      "写清一句话目标、终点交付物、验收线与范围外事项",
-     "补全项目卡；信息不足时一次只问一个最影响范围或验收的问题。"),
+     "补全项目卡与 00-confirmed.md 确认台账：每个影响范围/形态/验收的决定，写明用户原话与状态；信息不足时一次只问一个问题。"),
     (1, "拷问", "01-grilling.md", True, False,
      "通过一次一问消除关键分歧",
      "围绕为什么、谁使用、用来干什么继续拷问，并记录答案的影响。"),
@@ -61,6 +65,14 @@ STAGES = [
 ]
 
 FALLBACK_TEMPLATES = {
+    "00-confirmed.md": """# Confirmation Ledger · {{PROJECT_NAME}}
+
+> 每个影响范围、形态或验收的决定，必须有一行记录用户原话/来源；标“待确认”的项不得进入 05-spec 的已定范围。
+
+| # | 决策 | 用户原话 / 来源 | 日期 | 状态 |
+|---|---|---|---|---|
+| 1 |  |  |  | 待确认 |
+""",
     "00-project-card.md": """# Project Card · {{PROJECT_NAME}}
 <!-- flow-status: pending -->
 
@@ -282,13 +294,17 @@ def stage_state(project, filename):
     return ("done" if status == "complete" else "todo"), path
 
 
+def schema_of(state):
+    try:
+        return int(state.get("schema", 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def stage_enabled(stage, state):
     """3R applies to schema>=2 projects; schema 1 keeps the nine-stage behavior."""
     if stage[0] == "3R":
-        try:
-            return int(state.get("schema", 1)) >= 2
-        except (TypeError, ValueError):
-            return False
+        return schema_of(state) >= 2
     return True
 
 
@@ -308,6 +324,121 @@ def candidate_count(text):
         if len(cells) >= 2 and re.fullmatch(r"\d+", cells[0]) and cells[1]:
             count += 1
     return count
+
+
+def decision_bullets(text):
+    """Return bullet lines under the 关键决定 / Key decisions heading."""
+    bullets = []
+    inside = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            inside = (
+                "关键决定" in stripped
+                or stripped.lstrip("# ").strip().lower() in ("key decisions", "decisions")
+            )
+            continue
+        if inside and stripped.startswith(("- ", "* ")):
+            bullets.append(stripped)
+    return bullets
+
+
+def ledger_rows(text):
+    """Parse numbered rows of the confirmation ledger (5 columns)."""
+    rows = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) < 5 or not re.fullmatch(r"\d+", cells[0]):
+            continue
+        rows.append({
+            "no": cells[0],
+            "decision": cells[1],
+            "source": cells[2],
+            "date": cells[3],
+            "status": cells[4],
+        })
+    return rows
+
+
+def shares_run(left, right, length=8):
+    """True when two strings share a run of at least `length` characters."""
+    left = left.strip()
+    if not left:
+        return False
+    if len(left) < length:
+        return left in right
+    return any(left[i:i + length] in right for i in range(len(left) - length + 1))
+
+
+def confirmation_errors(project, spec_done):
+    """Schema>=3: decisions must be tagged and backed by the confirmation ledger."""
+    errors = []
+    ledger_path = flow_dir(project) / CONFIRMED_NAME
+    if not ledger_path.exists():
+        errors.append(
+            f"{CONFIRMED_NAME} 缺失：把每个影响范围/形态/验收的决定记成一行（用户原话 + 日期 + 状态）"
+        )
+        return errors
+    ledger_text = read_text(ledger_path)
+    if not ledger_text.strip():
+        errors.append(f"{CONFIRMED_NAME} 为空")
+        return errors
+    if PLACEHOLDER_RE.search(ledger_text):
+        errors.append(f"{CONFIRMED_NAME} 仍有未替换的 {{{{...}}}} 占位符")
+    rows = ledger_rows(ledger_text)
+    if not rows and spec_done:
+        errors.append(
+            f"{CONFIRMED_NAME} 没有可解析的确认行；表头应为 | # | 决策 | 用户原话 / 来源 | 日期 | 状态 |"
+        )
+    for row in rows:
+        if row["status"] not in CONFIRMED_STATUSES:
+            errors.append(
+                f"{CONFIRMED_NAME} 第 {row['no']} 行状态必须是 已确认/待确认，实际：{row['status'] or '空'}"
+            )
+        if not row["decision"]:
+            errors.append(f"{CONFIRMED_NAME} 第 {row['no']} 行缺少决策描述")
+        if row["status"] == "已确认" and not row["source"]:
+            errors.append(
+                f"{CONFIRMED_NAME} 第 {row['no']} 行标了已确认，但没有记用户原话/来源"
+            )
+
+    card_path = flow_dir(project) / "00-project-card.md"
+    bullets = decision_bullets(read_text(card_path))
+    confirmed_rows = [row for row in rows if row["status"] == "已确认"]
+    pending = []
+    for bullet in bullets:
+        match = DECISION_TAG_RE.match(bullet)
+        if not match:
+            errors.append(
+                "00-project-card.md 的关键决定未标状态："
+                f"{bullet[:40]}（应以 [已确认] / [待确认] 开头）"
+            )
+            continue
+        tag, text = match.group(1), match.group(2).strip()
+        if tag == "待确认":
+            pending.append(text)
+            continue
+        if not any(shares_run(text, row["decision"]) for row in confirmed_rows):
+            errors.append(
+                "00-project-card.md 标了 [已确认]，但台账没有对应确认记录："
+                f"{text[:40]}（把同一决策写进 {CONFIRMED_NAME} 并填用户原话）"
+            )
+    if spec_done:
+        if pending:
+            errors.append(
+                "05-spec.md 已完成，但关键决定仍有待确认项："
+                + "；".join(item[:30] for item in pending)
+                + "（先回用户确认，或移入 Spec 的开放问题）"
+            )
+        if not confirmed_rows:
+            errors.append(
+                f"05-spec.md 已完成，但 {CONFIRMED_NAME} 没有任何『已确认』记录"
+                "（至少记下用户授权/已确认的那一条）"
+            )
+    return errors
 
 
 def state_error(state):
@@ -369,8 +500,19 @@ def do_init(args):
     for filename, rendered in rendered_templates.items():
         write_atomic(flow_dir(project) / filename, rendered)
 
+    ledger_source = template_dir / CONFIRMED_NAME
+    ledger_raw = (
+        read_text(ledger_source)
+        if ledger_source.exists()
+        else FALLBACK_TEMPLATES[CONFIRMED_NAME]
+    )
+    write_atomic(
+        flow_dir(project) / CONFIRMED_NAME,
+        fill_template(ledger_raw, args.name.strip(), args.type, args.tier, today),
+    )
+
     save_state(project, {
-        "schema": 2,
+        "schema": SCHEMA,
         "name": args.name.strip(),
         "type": args.type,
         "tier": args.tier,
@@ -412,6 +554,16 @@ def do_status(args):
             icon += "（可选）"
         print(f"| {stage[0]} | {stage[1]} | {stage[2]} | {icon} |")
 
+    if schema_of(state) >= SCHEMA:
+        ledger_path = flow_dir(project) / CONFIRMED_NAME
+        if not ledger_path.exists():
+            print(f"\n❌ 确认台账：{CONFIRMED_NAME} 缺失")
+        else:
+            rows = ledger_rows(read_text(ledger_path))
+            confirmed = sum(1 for row in rows if row["status"] == "已确认")
+            pending = sum(1 for row in rows if row["status"] == "待确认")
+            print(f"\n确认台账：{confirmed} 已确认 / {pending} 待确认（{CONFIRMED_NAME}）")
+
     nxt = next_stage(project, state)
     if nxt is None:
         print(f"\n✅ 必修阶段全部完成（{done}/{total}）")
@@ -451,6 +603,7 @@ def do_check(args):
     tier = state["tier"]
     errors = []
     warnings = []
+    file_status = {}
     if not str(state.get("name", "")).strip():
         errors.append("state.json 的 name 为空")
 
@@ -459,6 +612,7 @@ def do_check(args):
             continue
         req = required(stage, tier, state)
         status, path = stage_state(project, stage[2])
+        file_status[stage[2]] = status
         if status == "missing":
             (errors if req else warnings).append(f"{stage[2]} 缺失")
             continue
@@ -501,6 +655,11 @@ def do_check(args):
             if missing:
                 errors.append("03r-references.md 缺少：" + "、".join(missing))
 
+    if schema_of(state) >= SCHEMA:
+        errors.extend(
+            confirmation_errors(project, file_status.get("05-spec.md") == "done")
+        )
+
     print(f"项目：{state.get('name', '')} ｜ 档位：{tier}")
     if errors:
         print(f"❌ 确定性问题：{len(errors)} 个")
@@ -521,7 +680,7 @@ def do_check(args):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="flow.py", description="Matt Core 十阶段项目流程（含 3R 参考门）")
-    parser.add_argument("--version", action="version", version="matt-core-flow 2.0.0")
+    parser.add_argument("--version", action="version", version="matt-core-flow 2.1.0")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     init = sub.add_parser("init", help="初始化 .matt-core/，拒绝覆盖")

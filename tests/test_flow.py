@@ -57,6 +57,29 @@ class FlowCliTests(unittest.TestCase):
         self.assertNotEqual(original, updated, f"missing pending marker in {path}")
         path.write_text(updated, encoding="utf-8")
 
+    def record_confirmation(self, decision="发布账号为机构号", source="用户原话：这个发机构号", status="已确认", project=None):
+        target = project or self.project
+        flow = target / ".matt-core"
+        ledger = flow / "00-confirmed.md"
+        rows = [
+            line for line in ledger.read_text(encoding="utf-8").splitlines()
+            if line.strip().startswith("|")
+        ]
+        number = max(
+            [int(re.match(r"\|\s*(\d+)", line).group(1)) for line in rows if re.match(r"\|\s*(\d+)", line)],
+            default=0,
+        ) + 1
+        with ledger.open("a", encoding="utf-8") as handle:
+            handle.write(f"| {number} | {decision} | {source} | 2026-12-19 | {status} |\n")
+        if status == "已确认":
+            card = flow / "00-project-card.md"
+            card.write_text(
+                card.read_text(encoding="utf-8")
+                + f"- [已确认] {decision}（台账 #{number}）\n",
+                encoding="utf-8",
+            )
+        return number
+
     def write_references(self, count=5, project=None, complete=False):
         target = project or self.project
         path = target / ".matt-core" / "03r-references.md"
@@ -115,6 +138,7 @@ class FlowCliTests(unittest.TestCase):
 
     def test_light_flow_requires_only_four_stages(self):
         self.init_project(tier="light")
+        self.record_confirmation()
         for filename in ("00-project-card.md", "05-spec.md", "06-tickets.md", "07-acceptance.md"):
             self.complete(filename)
         checked = self.run_cli("check", self.project)
@@ -130,6 +154,7 @@ class FlowCliTests(unittest.TestCase):
 
     def test_full_completion_passes_check(self):
         self.init_project()
+        self.record_confirmation()
         self.write_references()
         for filename in STAGE_FILES:
             self.complete(filename)
@@ -219,6 +244,7 @@ class FlowCliTests(unittest.TestCase):
 
     def test_strict_turns_optional_warnings_into_failure(self):
         self.init_project(tier="light")
+        self.record_confirmation()
         for filename in ("00-project-card.md", "05-spec.md", "06-tickets.md", "07-acceptance.md"):
             self.complete(filename)
         normal = self.run_cli("check", self.project)
@@ -248,7 +274,7 @@ class FlowCliTests(unittest.TestCase):
     def test_version(self):
         result = self.run_cli("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("matt-core-flow 2.0.0", result.stdout)
+        self.assertIn("matt-core-flow 2.1.0", result.stdout)
 
     def test_next_points_to_3r_after_adr(self):
         self.init_project()
@@ -275,6 +301,67 @@ class FlowCliTests(unittest.TestCase):
         )
         checked = self.run_cli("check", self.project)
         self.assertIn("达标线", checked.stdout)
+
+    def test_init_creates_confirmation_ledger_with_schema3(self):
+        self.init_project()
+        flow = self.project / ".matt-core"
+        ledger = flow / "00-confirmed.md"
+        self.assertTrue(ledger.is_file())
+        self.assertIn("待确认", ledger.read_text(encoding="utf-8"))
+        state = json.loads((flow / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["schema"], 3)
+
+    def test_untagged_key_decision_fails(self):
+        self.init_project()
+        card = self.project / ".matt-core" / "00-project-card.md"
+        card.write_text(
+            card.read_text(encoding="utf-8") + "- 没标状态的决策\n",
+            encoding="utf-8",
+        )
+        checked = self.run_cli("check", self.project)
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("关键决定未标状态", checked.stdout)
+
+    def test_confirmed_decision_without_ledger_row_fails(self):
+        self.init_project()
+        self.record_confirmation(decision="发布账号为机构号")
+        card = self.project / ".matt-core" / "00-project-card.md"
+        card.write_text(
+            card.read_text(encoding="utf-8")
+            + "- [已确认] 另一条没有台账的决定\n",
+            encoding="utf-8",
+        )
+        checked = self.run_cli("check", self.project)
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("台账没有对应确认记录", checked.stdout)
+
+    def test_spec_complete_with_pending_decision_fails(self):
+        self.init_project()
+        self.record_confirmation()
+        card = self.project / ".matt-core" / "00-project-card.md"
+        card.write_text(
+            card.read_text(encoding="utf-8") + "- [待确认] 做几条片\n",
+            encoding="utf-8",
+        )
+        self.complete("00-project-card.md")
+        self.complete("05-spec.md")
+        checked = self.run_cli("check", self.project)
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("仍有待确认项", checked.stdout)
+
+    def test_schema2_project_skips_ledger_checks(self):
+        self.init_project()
+        self.record_confirmation()
+        self.write_references()
+        for filename in STAGE_FILES:
+            self.complete(filename)
+        state_path = self.project / ".matt-core" / "state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["schema"] = 2
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        checked = self.run_cli("check", self.project)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertNotIn("确认台账", checked.stdout)
 
     def test_schema1_project_keeps_nine_stage_behavior(self):
         self.init_project()
